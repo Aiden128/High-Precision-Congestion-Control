@@ -26,6 +26,7 @@
 #include <stdint.h>
 #include <map>
 #include <algorithm>
+#include <type_traits>
 
 namespace ns3 {
 
@@ -319,7 +320,7 @@ void LogComponentDisableAll (enum LogLevel level);
           NS_LOG_APPEND_CONTEXT;                                \
           std::clog << g_log.Name () << ":"                     \
                     << __FUNCTION__ << "(";                     \
-          ns3::ParameterLogger (std::clog) << parameters;      \
+          { ns3::ParameterLogger _pl (std::clog); _pl << parameters; } \
           std::clog << ")" << std::endl;                        \
         }                                                       \
     }                                                           \
@@ -405,16 +406,33 @@ class ParameterLogger : public std::ostream
 public:
   ParameterLogger (std::ostream &os);
 
+private:
+  // Detect whether T can be streamed to std::ostream (C++11 SFINAE).
+  // Needed for gcc >= 13 which hardens SFINAE on std::operator<< overloads.
+  template<typename T, typename = void>
+  struct is_streamable : std::false_type {};
+  template<typename T>
+  struct is_streamable<T,
+    decltype(void(std::declval<std::ostream&>() << std::declval<const T&>()))>
+    : std::true_type {};
+
+  template<typename T>
+  void do_print (const T& param, std::true_type)  { m_os << param; }
+  template<typename T>
+  void do_print (const T& /*param*/, std::false_type) { m_os << "[?]"; }
+
+public:
   template<typename T>
   ParameterLogger& operator<< (T param)
   {
     switch (m_itemNumber)
       {
-      case 0: // first parameter
-        m_os << param;
+      case 0:
+        do_print (param, is_streamable<T>{});
         break;
-      default: // parameter following a previous parameter
-        m_os << ", " << param;
+      default:
+        m_os << ", ";
+        do_print (param, is_streamable<T>{});
         break;
       }
     m_itemNumber++;
